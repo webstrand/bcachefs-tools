@@ -33,7 +33,8 @@ static int bch2_fill_extent(struct bch_fs *c,
 		const union bch_extent_entry *entry;
 		struct extent_ptr_decoded p;
 
-		if (k.k->type == KEY_TYPE_reflink_v)
+		if (k.k->type == KEY_TYPE_reflink_v &&
+		    le64_to_cpu(bkey_s_c_to_reflink_v(k).v->refcount) > 1)
 			flags |= FIEMAP_EXTENT_SHARED;
 
 		bkey_for_each_ptr_decode(k.k, ptrs, p, entry) {
