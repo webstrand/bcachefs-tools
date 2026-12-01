@@ -281,11 +281,12 @@ static int readpage_bio_extend(struct btree_trans *trans,
 static void bchfs_read(struct btree_trans *trans,
 		       struct bch_read_bio *rbio,
 		       subvol_inum inum,
-		       struct readpages_iter *readpages_iter)
+		       struct readpages_iter *readpages_iter,
+		       bool may_promote)
 {
 	struct bch_fs *c = trans->c;
 	int flags = BCH_READ_retry_if_stale|
-		BCH_READ_may_promote;
+		(may_promote ? BCH_READ_may_promote : 0);
 	int ret = 0;
 
 	rbio->subvol = inum.subvol;
@@ -462,7 +463,8 @@ void bch2_readahead(struct readahead_control *ractl)
 		bio_add_folio_nofail(&rbio->bio, folio, folio_size(folio), 0);
 
 		bchfs_read(trans, rbio, inode_inum(inode),
-			   &readpages_iter);
+			   &readpages_iter,
+			   !(ractl->file && (ractl->file->f_mode & FMODE_NOREUSE)));
 		bch2_trans_unlock(trans);
 	}
 	bch2_trans_put(trans);
@@ -507,7 +509,7 @@ static void bch2_read_single_folio_finish_extension(struct bch_read_bio *rbio,
  * must hold pagecache_add, since new folios are added.
  */
 int bch2_read_single_folio(struct folio *folio, struct address_space *mapping,
-			   bool extend)
+			   bool extend, bool may_promote)
 {
 	struct bch_inode_info *inode = to_bch_ei(mapping->host);
 	struct bch_fs *c = inode->v.i_sb->s_fs_info;
@@ -543,7 +545,7 @@ int bch2_read_single_folio(struct folio *folio, struct address_space *mapping,
 
 	blk_start_plug(&plug);
 	bch2_trans_run(c, (bchfs_read(trans, rbio, inode_inum(inode),
-				      extend ? &readpages_iter : NULL), 0));
+				      extend ? &readpages_iter : NULL, may_promote), 0));
 	blk_finish_plug(&plug);
 	wait_for_completion(&done);
 
@@ -565,7 +567,8 @@ int bch2_read_folio(struct file *file, struct folio *folio)
 {
 	int ret;
 
-	ret = bch2_read_single_folio(folio, folio->mapping, false);
+	ret = bch2_read_single_folio(folio, folio->mapping, false,
+				     !(file && (file->f_mode & FMODE_NOREUSE)));
 	folio_unlock(folio);
 	return bch2_err_class(ret);
 }
@@ -962,7 +965,7 @@ int bch2_write_begin(
 		goto out;
 	}
 readpage:
-	ret = bch2_read_single_folio(folio, mapping, true);
+	ret = bch2_read_single_folio(folio, mapping, true, true);
 	if (ret)
 		goto err;
 out:
@@ -1088,7 +1091,7 @@ static int __bch2_buffered_write(struct bch_fs *c,
 
 	f = darray_first(fs);
 	if (pos != folio_pos(f) && !folio_test_uptodate(f)) {
-		ret = bch2_read_single_folio(f, mapping, true);
+		ret = bch2_read_single_folio(f, mapping, true, true);
 		if (ret)
 			goto out;
 	}
@@ -1100,7 +1103,7 @@ static int __bch2_buffered_write(struct bch_fs *c,
 		if (end >= inode->v.i_size) {
 			folio_zero_range(f, 0, folio_size(f));
 		} else {
-			ret = bch2_read_single_folio(f, mapping, true);
+			ret = bch2_read_single_folio(f, mapping, true, true);
 			if (ret)
 				goto out;
 		}
@@ -1130,7 +1133,7 @@ static int __bch2_buffered_write(struct bch_fs *c,
 				end = min(end, folio_end_pos(darray_last(fs)));
 			} else {
 				if (!folio_test_uptodate(f)) {
-					ret = bch2_read_single_folio(f, mapping, true);
+					ret = bch2_read_single_folio(f, mapping, true, true);
 					if (ret)
 						goto out;
 				}

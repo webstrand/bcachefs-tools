@@ -180,7 +180,7 @@ start:
 		bch2_read(trans, rbio, rbio->bio.bi_iter, inode_inum(inode),
 			  NULL, NULL,
 			  BCH_READ_retry_if_stale|
-			  BCH_READ_may_promote|
+			  (file->f_mode & FMODE_NOREUSE ? 0 : BCH_READ_may_promote)|
 			  BCH_READ_user_mapped|
 			  flags);
 	}
