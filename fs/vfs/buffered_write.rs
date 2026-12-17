@@ -5,7 +5,7 @@
 
 use super::direct_write::direct_write;
 use super::folio::{FolioSpan, LockedFolio, Mapping};
-use crate::os::folio::fgf_set_order;
+use crate::os::{file::File, folio::fgf_set_order};
 use super::folio_reservation::FolioReservation;
 use super::inode::InodeInfo;
 use crate::os::kiocb::{Kiocb, Taken};
@@ -110,12 +110,13 @@ pub(super) fn write_end(inode: &InodeInfo, folio: LockedFolio, mut begun: KBox<W
 
 /// @len bytes of @iter copied in at @pos, as far as the folios there could be
 /// reserved and copied into: how many were.
-fn buffered_write_folios(inode: &InodeInfo, mapping: Mapping, iter: &mut IovIter<'_>, pos: u64, len: usize)
+fn buffered_write_folios(file: &File<InodeFile>, iter: &mut IovIter<'_>, pos: u64, len: usize)
     -> Result<usize, BchError>
 {
     assert!(len != 0);
 
-    let mut res = FolioReservation::new(inode);
+    let (inode, mapping) = (file.inode(), file.mapping());
+    let mut res = FolioReservation::for_write(file);
     let folios = mapping.get_contig_folios(pos, pos + len as u64, c::FGP_WRITEBEGIN | fgf_set_order(len),
                                            mapping.gfp_mask())?;
     let last_folio_pos = folios.last().pos();
@@ -249,7 +250,7 @@ impl ContigFolios {
 }
 
 /// @iter copied in at @pos, as much as one go at it could: how much was.
-fn buffered_write_chunk(inode: &InodeInfo, mapping: Mapping, iter: &mut IovIter<'_>, pos: u64)
+fn buffered_write_chunk(file: &File<InodeFile>, iter: &mut IovIter<'_>, pos: u64)
     -> Result<usize, BchError>
 {
     let offset = (pos & (PAGE_SIZE as u64 - 1)) as usize;
@@ -278,7 +279,7 @@ fn buffered_write_chunk(inode: &InodeInfo, mapping: Mapping, iter: &mut IovIter<
             return Err(Errcode::EINTR_buffered_write_fatal_signal.into());
         }
 
-        let copied = buffered_write_folios(inode, mapping, iter, pos, bytes)?;
+        let copied = buffered_write_folios(file, iter, pos, bytes)?;
 
         cond_resched();
 
@@ -312,7 +313,7 @@ fn buffered_write(k: &Kiocb<'_, InodeFile>, iter: &mut IovIter<'_>) -> Result<us
     }
 
     while iter.count() != 0 {
-        match buffered_write_chunk(inode, mapping, iter, k.pos() + written as u64) {
+        match buffered_write_chunk(k.file(), iter, k.pos() + written as u64) {
             Ok(copied) => written += copied,
             Err(e) if written == 0 => return Err(e),
             Err(_) => break,

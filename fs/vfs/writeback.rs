@@ -17,7 +17,7 @@ use crate::vfs::inode::InodeInfoFlag;
 use crate::vfs::pagecache::{FolioSector, FolioSectorState as SectorState};
 use crate::data::in_flight::Limit;
 use crate::alloc::capacity::{DiskReservation, DiskReserved};
-use crate::data::write::{write, WriteBio, WriteFor, WriteArgs, Written};
+use crate::data::write::{write, WriteBio, WriteFlags, WriteFor, WriteArgs, Written};
 use crate::errcode::{BchError, Errcode};
 use crate::fs::{Fs, WriteRef};
 use crate::locking::MemallocFlags;
@@ -47,6 +47,8 @@ struct Io {
     opts:        IoOpts,
     nr_replicas: u32,
     write_point: WritePointSpecifier,
+    /* all its folios': FolioState's */
+    noreuse:     bool,
     /* its folios' reservations, at one count */
     res:         DiskReserved,
     new_i_size:  u64,
@@ -158,6 +160,9 @@ async fn writepage_task<'h>(io: &'h mut Io, write_ref: WriteRef) {
     op.subvol      = inode.inum().subvol;
     op.pos         = pos(inode.inum().inum, io.wbio.raw().bi_iter.bi_sector);
     op.new_i_size  = io.new_i_size;
+    if io.noreuse {
+        op.set(WriteFlags::noreuse);
+    }
 
     let mut res = DiskReservation { c: write_ref, r: core::mem::take(&mut io.res) };
     let written = write(op, &mut res, WriteBio::Bio(&mut io.wbio), WriteFor::Inode(&inode.ei_devs_need_flush),
@@ -192,7 +197,7 @@ fn writepage_do_io(w: &mut WritepageState) {
 // not inlined: making the io would be in writepages()' frame, under every io it starts
 #[inline(never)]
 fn writepage_io_alloc(wbc: &Wbc, w: &mut WritepageState, mapping: Mapping,
-                      sector: u64, nr_replicas: u32, res_nr_replicas: u32) {
+                      sector: u64, nr_replicas: u32, res_nr_replicas: u32, noreuse: bool) {
     let inode = mapping.inode();
     let res = DiskReserved::default();
     res.nr_replicas.set(res_nr_replicas);
@@ -205,6 +210,7 @@ fn writepage_io_alloc(wbc: &Wbc, w: &mut WritepageState, mapping: Mapping,
         opts:        *opts,
         nr_replicas,
         write_point: WritePointSpecifier::hashed(inode.ei_last_dirtied.get() as usize),
+        noreuse,
         res,
         new_i_size:  u64::MAX,
         i_sectors_delta: 0,
@@ -304,7 +310,7 @@ fn writepage(folio: FolioGuard<'_>, wbc: &Wbc, w: &mut WritepageState, tmp: &mut
 
     /* Before unlocking the page, get copy of reservations: */
     let tmp = &mut tmp[..f_sectors];
-    let (nr_replicas_this_write, res_nr_replicas) = {
+    let (nr_replicas_this_write, res_nr_replicas, noreuse) = {
         let mut st = folio.lock_state();
 
         tmp.copy_from_slice(st.sectors());
@@ -318,7 +324,7 @@ fn writepage(folio: FolioGuard<'_>, wbc: &Wbc, w: &mut WritepageState, tmp: &mut
         }
 
         st.reserved_degraded = false;
-        (nr_replicas_this_write, u32::from(st.replicas_reserved_at))
+        (nr_replicas_this_write, u32::from(st.replicas_reserved_at), st.noreuse)
     };
 
     let folio = folio.start_writeback();
@@ -340,6 +346,7 @@ fn writepage(folio: FolioGuard<'_>, wbc: &Wbc, w: &mut WritepageState, tmp: &mut
         if let Some(io) = w.io.as_ref() {
             if io.nr_replicas != nr_replicas_this_write ||
                io.res.nr_replicas.get() != res_nr_replicas ||
+               io.noreuse != noreuse ||
                io.wbio.nr_vecs() >= io.wbio.max_vecs() ||
                io.wbio.range().len() > u32::MAX - (run.len() << 9) as u32 ||
                io.wbio.raw().bi_iter.bi_sector + u64::from(io.wbio.range().len() >> 9) != sector {
@@ -348,7 +355,7 @@ fn writepage(folio: FolioGuard<'_>, wbc: &Wbc, w: &mut WritepageState, tmp: &mut
         }
 
         if w.io.is_none() {
-            writepage_io_alloc(wbc, w, mapping, sector, nr_replicas_this_write, res_nr_replicas);
+            writepage_io_alloc(wbc, w, mapping, sector, nr_replicas_this_write, res_nr_replicas, noreuse);
         }
 
         let io = Pin::into_inner(w.io.as_mut().expect("an io, just made").home());

@@ -15,7 +15,8 @@ use crate::errcode::{Errcode, BchError};
 use crate::fs::Fs;
 
 use super::folio::{FolioStateGuard, Folio, FolioSpan};
-use crate::os::folio::FsMapping;
+use crate::os::{file::File, folio::FsMapping};
+use super::file::InodeFile;
 use super::inode::{InodeInfo, QuotaReservation};
 use super::pagecache::{blocks_in, blocks_out};
 
@@ -38,6 +39,11 @@ impl FolioStateGuard<'_> {
 
     fn sectors_short(&mut self, sectors: Range<usize>, nr_replicas: u32) -> bool {
         self.sectors()[sectors].iter().any(|s| s.replicas_to_reserve(nr_replicas) != 0)
+    }
+
+    fn data_outside(&mut self, sectors: Range<usize>) -> bool {
+        let all = self.sectors();
+        all[..sectors.start].iter().chain(&all[sectors.end..]).any(|s| s.has_data())
     }
 
     fn sectors_unallocated(&mut self, sectors: Range<usize>) -> u64 {
@@ -118,13 +124,20 @@ pub struct FolioReservation<'i> {
     quota:    QuotaReservation<'i>,
     /* @disk fell back to fewer replicas than the inode asks for */
     degraded: bool,
+    /* what it dirties is written through a file advised NOREUSE */
+    noreuse:  bool,
 }
 
 impl<'i> FolioReservation<'i> {
     pub fn new(inode: &'i InodeInfo) -> Self {
         let disk = DiskReservation::new(inode.fs());
         disk.nr_replicas.set(inode.data_replicas());
-        FolioReservation { disk, quota: inode.quota_reservation(), degraded: false }
+        FolioReservation { disk, quota: inode.quota_reservation(), degraded: false, noreuse: false }
+    }
+
+    /// For a write through @file.
+    pub fn for_write(file: &'i File<InodeFile>) -> Self {
+        FolioReservation { noreuse: file.noreuse(), ..Self::new(file.inode()) }
     }
 
     /*
@@ -240,6 +253,10 @@ impl<'i> FolioReservation<'i> {
             if self.degraded {
                 s.reserved_degraded = true;
             }
+
+            // Data in it that's dirty, or that this doesn't overwrite, keeps
+            // what it was: writeback asks one thing of all of the folio
+            s.noreuse = self.noreuse && (s.noreuse || (!folio.dirty() && !s.data_outside(sectors.clone())));
 
             for x in &mut s.sectors()[sectors] {
                 /*

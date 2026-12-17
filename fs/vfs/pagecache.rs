@@ -126,6 +126,11 @@ pub struct FolioState {
      * inode's count - see Folio::reserve_writeback().
      */
     pub reserved_degraded: bool,
+    /*
+     * All the data in it was written through files advised NOREUSE: writeback
+     * writes whole folios, what was clean too - see FolioReservation::dirty().
+     */
+    pub noreuse: bool,
 }
 
 /// A folio's bcachefs state: what's published, its holds and its read's,
@@ -273,7 +278,12 @@ impl FolioPrivate for FolioSectors {
             read_failed:        AtomicBool::new(false),
             partially_uptodate: AtomicU16::new(0),
         };
-        let state = init!(FolioState { state_uptodate: false, replicas_reserved_at: 0, reserved_degraded: false }? AllocError);
+        let state = init!(FolioState {
+            state_uptodate:       false,
+            replicas_reserved_at: 0,
+            reserved_degraded:    false,
+            noreuse:              false,
+        }? AllocError);
         ThinBox::pin_init(size >> 9, new_lock!(<- DstArray::new(state), shared, "FolioSectors")).ok()
     }
 
