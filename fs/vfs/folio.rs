@@ -31,7 +31,7 @@ impl FolioLocked {
     /// Its data read in, @mapping's, before this returns - and with @extend,
     /// the read extended as readahead's are.
     pub fn read_single(&self, mapping: Mapping, extend: bool) -> Result<(), BchError> {
-        super::buffered::read_single_folio(self, mapping, extend)
+        super::buffered::read_single_folio(self, mapping, extend, true)
     }
 }
 

@@ -36,6 +36,7 @@ use crate::data_structures::fifo::{Fifo, FifoRead};
 use crate::os::blkdev::plugged;
 use crate::os::bio::{Bvec, BvecMempool, Holds};
 use crate::util::gather::{Gather, GatherRef};
+use crate::os::file::File;
 use crate::os::kernel::PAGE_SIZE;
 use crate::os::module::{Quiesced, ThisModule};
 use crate::util::late::{Late, ModuleInit};
@@ -238,6 +239,7 @@ struct PagecacheRead<'a> {
     /// The readahead window: past this is the speculative extension
     orig_end: u64,
     extend:   bool,
+    promote:  bool,
     single:   Option<&'a Single>,
 }
 
@@ -285,7 +287,11 @@ fn read_extent(t: &TransAttempt<'_, '_>, w: &PagecacheRead<'_>, iter: &mut Reada
     }
 
     let mut restart = Ok(());
-    let make = read::extent_make(fs, t, e, F::retry_if_stale | F::may_promote, &mut restart);
+    let mut flags = F::retry_if_stale;
+    if w.promote {
+        flags |= F::may_promote;
+    }
+    let make = read::extent_make(fs, t, e, flags, &mut restart);
     read::start_task(t, false, |at| unsafe {
         slot.start_unchecked(at, fs.tasks(), move |h: Pin<&'static mut ReadBio>| make(h.into_ref().get_ref().rbio.erased()))
     });
@@ -328,6 +334,7 @@ pub(crate) fn readahead(mut ra: Readahead<'_>) {
     let inode = mapping.inode();
     let fs = inode.fs();
     let opts = inode.io_opts();
+    let promote = !ra.file().is_some_and(File::noreuse);
 
     /*
      * Besides being a general performance optimization, plugging helps with
@@ -343,7 +350,7 @@ pub(crate) fn readahead(mut ra: Readahead<'_>) {
         let Some(_add) = inode.ei_pagecache_lock.try_lock::<PagecacheAdd>() else { return };
         let Ok(mut iter) = ReadaheadIter::take(&mut ra) else { return };
 
-        let w = PagecacheRead { fs, inode, opts, orig_end: iter.end, extend: true, single: None };
+        let w = PagecacheRead { fs, inode, opts, orig_end: iter.end, extend: true, promote, single: None };
         let _ = read_pagecache(&w, &mut iter);
     });
 }
@@ -355,7 +362,8 @@ pub(crate) fn readahead(mut ra: Readahead<'_>) {
 /// does, rather than being thrown away: without it a sequential rewrite that
 /// doesn't cover whole folios reads the same extent once per folio. The caller
 /// must hold pagecache_add, since new folios are added.
-pub(crate) fn read_single_folio(folio: &FolioLocked, mapping: Mapping, extend: bool) -> Result<(), BchError> {
+pub(crate) fn read_single_folio(folio: &FolioLocked, mapping: Mapping, extend: bool, promote: bool)
+    -> Result<(), BchError> {
     assert!(!folio.uptodate() && !folio.dirty(), "reading a folio uptodate or dirty");
 
     if folio.create_private().is_none() {
@@ -374,7 +382,7 @@ pub(crate) fn read_single_folio(folio: &FolioLocked, mapping: Mapping, extend: b
      * every extent's read it's in.
      */
     let walked = ReadaheadIter::new(mapping, unsafe { ReadPart::start_read_lent(folio) }).and_then(|mut iter| {
-        let w = PagecacheRead { fs, inode, opts, orig_end: folio.end_sector(), extend, single: Some(single) };
+        let w = PagecacheRead { fs, inode, opts, orig_end: folio.end_sector(), extend, promote, single: Some(single) };
         plugged(|| read_pagecache(&w, &mut iter))
     });
     let ret = single.wait_sync(Sleep::UNINTERRUPTIBLE);

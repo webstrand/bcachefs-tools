@@ -559,9 +559,9 @@ impl AddressSpaceOps for InodeInfo {
     type FsData = WriteBegun;
     type Private = FolioSectors;
 
-    fn read_folio(_file: Option<&File>, folio: FolioGuard<'_>) -> Result<(), BchError> {
+    fn read_folio(file: Option<&File>, folio: FolioGuard<'_>) -> Result<(), BchError> {
         let mapping = folio.mapping().expect("a folio to read, in its mapping");
-        folio.read_single(mapping, false)
+        buffered::read_single_folio(&folio, mapping, false, !file.is_some_and(File::noreuse))
     }
 
     fn readahead(ra: Readahead<'_>) {
