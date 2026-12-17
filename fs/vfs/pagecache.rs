@@ -561,7 +561,7 @@ impl AddressSpaceOps for InodeInfo {
 
     fn read_folio(file: Option<&File>, folio: FolioGuard<'_>) -> Result<(), BchError> {
         let mapping = folio.mapping().expect("a folio to read, in its mapping");
-        buffered::read_single_folio(&folio, mapping, false, !file.is_some_and(File::noreuse))
+        buffered::read_single_folio(&folio, mapping, false, file.is_some_and(File::noreuse))
     }
 
     fn readahead(ra: Readahead<'_>) {

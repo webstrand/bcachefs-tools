@@ -1315,10 +1315,10 @@ fn fragment_of<'r, 'k>(t: &TransAttempt<'_, '_>, fs: &'r Fs, orig: &'r Rbio, mut
     let mut indirect_opts = None;
     let opts = read_opts(t, orig, k, &mut indirect_opts)?;
 
-    // If it's being moved internally, we don't want to flag it as a cache
-    // hit:
+    // If it's being moved internally, or won't be read again, we don't want to
+    // flag it as a cache hit:
     if let Some(ca) = &ca {
-        if pick.ptr.cached() && !orig.is_update() {
+        if pick.ptr.cached() && !orig.is_update() && !flags.contains(F::noreuse) {
             match bucket_read_time_reset(t, pos(pick.ptr.dev().into(), ca.ptr_bucket(&pick.ptr))) {
                 Err(e) if e.is_restart() => return Err(e),
                 _ => {}

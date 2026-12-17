@@ -126,6 +126,8 @@ pub enum ReadFlagBit {
     hard_require_read_device,
     must_bounce,
     no_poison_check,
+    /* not expected to be read again: not a use of a cached copy it's read from */
+    noreuse,
 }
 
 /// A value of a key type an extents btree may hold, in any state: what makes
