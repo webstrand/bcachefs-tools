@@ -1490,7 +1490,12 @@ fn trigger_alloc(t: &TransAttempt<'_, '_>, op: &mut TriggerOp<'_, '_>) -> Result
                 crate::log_fsck_err!(t, alloc_key_bucket_nonempty_to_empty_not_open, "{buf}")?;
             }
 
-            new_a.io_time[READ] = fs.current_io_time(READ);
+            // if it's not expected to be read, the first to go once it's
+            // cached - unless it's read after all
+            new_a.io_time[READ] = match fs.bucket_open_noreuse(dev, b) {
+                true  => 1,
+                false => fs.current_io_time(READ),
+            };
             new_a.io_time[WRITE] = fs.current_io_time(WRITE);
             new_a.set_need_inc_gen(true);
             // kept for downgrades: alloc_data_type() on older kernels reads

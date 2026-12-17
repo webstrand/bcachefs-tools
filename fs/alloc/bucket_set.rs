@@ -20,7 +20,7 @@
 
 use core::sync::atomic::Ordering::Relaxed;
 use crate::alloc::dev_select::DevStripeState;
-use crate::alloc::foreground::{AllocRequest, AllocWait, FreelistGuard, OpenBucket, OpenBucketRef};
+use crate::alloc::foreground::{AllocRequest, AllocWait, FreelistGuard, OpenBucket, OpenBucketFlag, OpenBucketRef};
 use crate::alloc::write_point::WritePointLocked;
 use crate::btree::iter::TransAttempt;
 use crate::data::{ec::head::{head_get, stripe_head_put}, write::WriteFlags};
@@ -51,6 +51,9 @@ impl AllocRequest<'_, '_> {
         self.devs_may_alloc.set(dev, false);
         self.devs_chosen.set(dev, true);
         self.nr_effective += durability;
+        if !self.noreuse() {
+            ob.flags.set(OpenBucketFlag::NOREUSE, false);
+        }
         self.ptrs.push(ob.into_idx());
 
         self.nr_effective >= u32::from(self.nr_replicas) ||
@@ -59,11 +62,13 @@ impl AllocRequest<'_, '_> {
 
     /// Whether the open bucket @ob - a write point's, or the partial list's
     /// - will do for it: on a device it may use, of its data type, erasure
-    /// coded as it is.
+    /// coded as it is - and, if it isn't, NOREUSE as it is, as a bucket is
+    /// evicted whole.
     fn want_bucket(&self, ob: &OpenBucketRef) -> bool {
         self.devs_may_alloc[usize::from(ob.id().dev())] &&
             ob.data_type.get() == self.data_type.0 as u8 &&
-            self.bits.ec() == !ob.ec.load(Relaxed).is_null()
+            self.bits.ec() == !ob.ec.load(Relaxed).is_null() &&
+            (self.bits.ec() || self.bits.any_reuse() || self.noreuse() == ob.flags.get(OpenBucketFlag::NOREUSE))
     }
 }
 
@@ -232,10 +237,28 @@ impl TransAttempt<'_, '_> {
         if fs.bucket_alloc_set_writepoint(req, wp) || fs.bucket_alloc_set_partial(req) {
             return Ok(());
         }
-        match req.bits.ec() {
-            true  => self.bucket_alloc_from_stripe(req, wp),
-            false => self.bucket_alloc_set(req, &mut wp.stripe),
+        if req.bits.ec() {
+            return self.bucket_alloc_from_stripe(req, wp);
         }
+
+        let ret = self.bucket_alloc_set(req, &mut wp.stripe);
+
+        // out of fresh ones: one that isn't NOREUSE as it is, rather than
+        // waiting, another device, or fewer copies
+        let Err(e) = ret else { return ret };
+        if e.is_restart() {
+            return ret;
+        }
+        req.bits.set_any_reuse(true);
+        let done = fs.bucket_alloc_set_writepoint(req, wp) || fs.bucket_alloc_set_partial(req);
+        req.bits.set_any_reuse(false);
+        if !done {
+            return ret;
+        }
+        if e.matches(Errcode::bucket_alloc_blocked) {
+            fs.alloc_waiters_unpark();
+        }
+        Ok(())
     }
 
     /// One more copy, a cached one, for a write already complete: from @wp,

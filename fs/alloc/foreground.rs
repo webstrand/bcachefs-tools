@@ -207,7 +207,9 @@ nest! {
     ///   ON_PARTIAL_LIST by dev_has_open_write_point(), under @lock.
     /// - @flags: ON_PARTIAL_LIST and DO_DISCARDS_FAST, set and cleared
     ///   atomically - they're written under different locks, which a shared
-    ///   byte's read-modify-writes would lose each other's bits under.
+    ///   byte's read-modify-writes would lose each other's bits under. NOREUSE
+    ///   is its holder's: set at the open, cleared when a write without it
+    ///   gets the bucket.
     /// - @counted: under @lock, set at the open; the close takes it back.
     /// - @ec, @ec_idx: set when a stripe being made has a writer claim the
     ///   bucket as one of its blocks - OpenBucket::claim(), under the stripe
@@ -429,7 +431,7 @@ nest! {
         pub ec_replicas: u8,
         pub ec_max_data_blocks: u8, /* 0 = no cap */
         pub target: TargetEncoded,
-        #>[bitfield(u8)]
+        #>[bitfield(u16)]
         pub bits: pub struct AllocRequestBits {
             ec:                        bool,
             new_stripe_alloc:          bool,
@@ -440,6 +442,9 @@ nest! {
             trace_alloc_failed:        bool,
             /* failure domains are a hard requirement, not a preference (erasure coding): */
             failure_domains_required:  bool,
+            /* a bucket will do whether it's NOREUSE or not */
+            any_reuse:                 bool,
+            __pad:                     u7,
         },
         pub watermark: Watermark,
         pub flags: WriteFlags,
@@ -632,6 +637,8 @@ pub(crate) type ObGuard<'a> = ExclusiveGuard<'a, SpinLockIrq, (), OpenBucketIden
 pub enum OpenBucketFlag {
     ON_PARTIAL_LIST = 0,
     DO_DISCARDS_FAST = 1,
+    /* only for data that's not expected to be read back: evicted first, once it's cached */
+    NOREUSE = 2,
 }
 
 impl OpenBucketSlot {
@@ -698,6 +705,11 @@ impl Fs {
     /// Whether @dev's @bucket is open, as open_bucket() finds it.
     pub fn bucket_is_open(&self, dev: u32, bucket: u64) -> bool {
         self.open_bucket(dev, bucket).is_some()
+    }
+
+    /// Whether @dev's @bucket, held open by the caller, is NOREUSE.
+    pub fn bucket_open_noreuse(&self, dev: u32, bucket: u64) -> bool {
+        self.open_bucket(dev, bucket).is_some_and(|ob| ob.flags.get(OpenBucketFlag::NOREUSE))
     }
 
     /// @f on @dev's @bucket's open bucket, under its lock, if it's open -
@@ -812,6 +824,8 @@ impl Fs {
         *nr.open_buckets_nr_free.place() -= 1;
         ob.pin.store(1, Relaxed);
         ob.data_type.set(0);
+        // a stripe's are for any write's data
+        ob.flags.set(OpenBucketFlag::NOREUSE, req.noreuse() && !req.bits.new_stripe_alloc());
         {
             let mut l = ob.lock.lock();
             ob.sectors_free.set(ca.mi.get().bucket_size.into());
@@ -1036,6 +1050,10 @@ impl<'r, 'f> AllocRequest<'r, 'f> {
             devs_have,
             ..Zeroable::init_zeroed()
         })
+    }
+
+    pub(crate) fn noreuse(&self) -> bool {
+        self.flags.contains(WriteFlags::noreuse)
     }
 
     /// Its trace emptied - its storage freed, if it spilled to the heap - for
