@@ -191,8 +191,12 @@ impl<'f> TransAttempt<'_, 'f> {
 
         // a target with durability 0 devices: a cached copy on one too - not
         // for moves, which move only the data there is, nor for writes of
-        // cached data, which are on the cache devices already
-        if !req.flags.intersects(WriteFlags::update | WriteFlags::cached) &&
+        // cached data, which are on the cache devices already, nor for data
+        // that won't be read back - unless it's short of the copies its file is
+        // to have, and this is one more
+        let noreuse = req.flags.contains(WriteFlags::noreuse) &&
+            req.nr_effective >= u32::from(req.nr_replicas.max(req.ec_replicas));
+        if !req.flags.intersects(WriteFlags::update | WriteFlags::cached) && !noreuse &&
            req.data_type == DataType::user {
             // from the target asked for: devs_may_alloc's been narrowed by
             // each copy, and may have been widened

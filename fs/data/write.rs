@@ -768,6 +768,8 @@ pub enum WriteFlagBit {
     flush,
     update,
     replicas_best_effort,
+    /* not expected to be read back: no cached copy beyond its replicas */
+    noreuse,
 }
 
 nest! {

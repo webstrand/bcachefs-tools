@@ -54,6 +54,7 @@ struct Dio<P: UserPage> {
     extending: bool,
     sync:      bool,
     flush:     bool,
+    noreuse:   bool,
     quota_res: QuotaRes,
     written:   u64,
     error:     Option<BchError>,
@@ -267,6 +268,9 @@ async fn dio_write_loop<P: UserPage>(d: &mut Dio<P>, write_ref: &WriteRef, end: 
         if d.flush {
             op.set(w::flush);
         }
+        if d.noreuse {
+            op.set(w::noreuse);
+        }
         op.set(w::check_enospc);
 
         let sectors = d.bio_sectors();
@@ -367,6 +371,7 @@ fn direct_write_of<'k, P: UserPage>(k: &'k mut Kiocb<'_, InodeFile>, it: &mut Io
             }
         }
 
+        let noreuse = k.file().noreuse();
         let flush = k.is_dsync() && !fs.opts().journal_flush_disabled.get();
         let opts = inode.io_opts();
         let nr_vecs = it.bio_pages();
@@ -378,6 +383,7 @@ fn direct_write_of<'k, P: UserPage>(k: &'k mut Kiocb<'_, InodeFile>, it: &mut Io
             extending,
             sync:      false,
             flush,
+            noreuse,
             quota_res: QuotaRes { sectors: 0 },
             written:   0,
             iter:      unsafe { HeldIovIter::new(it) },
