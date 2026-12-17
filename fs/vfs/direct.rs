@@ -218,7 +218,10 @@ fn read_of<'k, P: UserPage>(req: &'k mut Kiocb<'_, InodeFile>, iter: &mut IovIte
     let mut iter = iter.hold_back(if rounded < count { (count - rounded) as usize } else { 0 });
 
     let inum = inode.inum();
-    let flags = F::retry_if_stale | F::may_promote | F::user_mapped | flags;
+    let mut flags = F::retry_if_stale | F::may_promote | F::user_mapped | flags;
+    if req.file().noreuse() {
+        flags -= F::may_promote;
+    }
     let err_report = err_report.map(ReadErrReport::get);
     let dio = TaskSlot::exclusive_bio_in(&*DIOS, &DIO_BVECS, iter.bio_pages(), c::req_op_REQ_OP_READ,
         |b| pin_init!(DioRead::<P> { rbio <- Rbio::new(opts, inum.subvol, err_report, b.init()) }? BchError))
