@@ -53,7 +53,7 @@ use crate::util::{Printbuf, ToText};
 use core::mem::size_of;
 use core::ops::ControlFlow;
 use core::sync::atomic::{fence, Ordering};
-use crate::format::{Bpos, REPLICAS_MAX};
+use crate::format::{Bpos, Bversion, REPLICAS_MAX};
 
 /// Room past a key for set_needs_reconcile(): an entry, and a padding pointer
 /// per replica.
@@ -299,6 +299,18 @@ fn index_update_key<'t>(t: &TransAttempt<'_, 't>, op: &WriteArgs, res: &DiskRese
     if !extents_match(fs, k.as_sc(), old) {
         count_key_fail(fs, op, u, k.as_sc(), new.as_sc(), insert.as_sc(), "no match:");
         return Ok(next_pos);
+    }
+
+    // The write encrypted data that wasn't, under a version it took for it:
+    // the key needs that version, or the data can't be decrypted. A key has
+    // only the one, so not if another update gave it its own first
+    let version = new.k().bversion;
+    if version != insert.k().bversion {
+        if insert.k().bversion != Bversion::default() {
+            count_key_fail(fs, op, u, k.as_sc(), new.as_sc(), insert.as_sc(), "version changed:");
+            return Ok(next_pos);
+        }
+        insert.k_mut().bversion = version;
     }
 
     let old = old.arm::<Ptrs>().unwrap_or_else(|| panic!("data update of a key without pointers: {}", old.to_text(fs)));
