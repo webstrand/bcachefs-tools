@@ -79,7 +79,7 @@ impl Mapping {
 
         if let Some(p) = k.arm::<PtrsMut>() {
             let flags = flags |
-                if k.is::<ReflinkV>() { c::FIEMAP_EXTENT_SHARED } else { 0 };
+                if k.arm::<ReflinkV>().is_some_and(|k| k.v().refcount.get() > 1) { c::FIEMAP_EXTENT_SHARED } else { 0 };
 
             for d in p.ptrs_decoded(fs) {
                 let mut flags = flags;
