@@ -196,6 +196,12 @@ impl<D: FsFile> File<D> {
     }
 }
 
+#[cfg(kernel)]
+from_raw! {
+    /// read_folio()'s: none, for a read that isn't through a file.
+    Option<&'a File> = *mut c::file => |r| NonNull::new(r).map(|f| File::from_raw(f.as_ptr()));
+}
+
 impl File {
     /// # Safety
     /// @f is a file, open for 'a.
@@ -240,10 +246,16 @@ impl File {
         ret_to_result_void(unsafe { c::nonseekable_open(inode.as_ptr(), self.as_ptr()) })
     }
 
-    /// FMODE_*: set at open.
+    /// FMODE_*: as READ_ONCE(), as posix_fadvise() changes them.
     #[cfg(kernel)]
     pub fn mode(&self) -> c::fmode_t {
-        unsafe { (*self.as_ptr()).f_mode }
+        unsafe { core::ptr::read_volatile(&raw const (*self.as_ptr()).f_mode) }
+    }
+
+    /// Advised POSIX_FADV_NOREUSE: what's read through it is read once.
+    #[cfg(kernel)]
+    pub fn noreuse(&self) -> bool {
+        self.mode() & c::FMODE_NOREUSE != 0
     }
 
     /// O_*: as READ_ONCE(), as fcntl() changes them.

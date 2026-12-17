@@ -34,6 +34,7 @@ use crate::util::alloc::{AllocError, KBox};
 use crate::util::errno::Errno;
 use crate::util::thin::ThinBox;
 use crate::util::refcount::SharedHold;
+use crate::os::file::File;
 use crate::os::folio::{AddressSpaceOps, AopsVTable, FolioPrivate, FolioRef, FolioWriteback, FsMapping, VfsWriter, Wbc};
 use crate::os::kernel::PAGE_SECTORS_SHIFT;
 
@@ -558,7 +559,7 @@ impl AddressSpaceOps for InodeInfo {
     type FsData = WriteBegun;
     type Private = FolioSectors;
 
-    fn read_folio(_file: *mut c::file, folio: FolioGuard<'_>) -> Result<(), BchError> {
+    fn read_folio(_file: Option<&File>, folio: FolioGuard<'_>) -> Result<(), BchError> {
         let mapping = folio.mapping().expect("a folio to read, in its mapping");
         folio.read_single(mapping, false)
     }

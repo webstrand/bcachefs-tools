@@ -164,6 +164,8 @@ const fmode_t RUST_CONST_HELPER_FMODE_32BITHASH		= FMODE_32BITHASH;
 const fmode_t RUST_CONST_HELPER_FMODE_64BITHASH		= FMODE_64BITHASH;
 /* and a regular file's: vfs/file.rs's open */
 const fmode_t RUST_CONST_HELPER_FMODE_CAN_ODIRECT		= FMODE_CAN_ODIRECT;
+/* and as posix_fadvise() leaves it */
+const fmode_t RUST_CONST_HELPER_FMODE_NOREUSE		= FMODE_NOREUSE;
 
 /* the VFS's own ioctl numbers, which vfs/ioctl.rs answers */
 const unsigned int RUST_CONST_HELPER_FS_IOC_GETVERSION	= FS_IOC_GETVERSION;

@@ -33,7 +33,7 @@
 
 use crate::c;
 use crate::util::errno::{Errno, errptr_to_result, ret_to_result_void};
-use crate::os::file::Any;
+use crate::os::file::{Any, File};
 use crate::os::iov_iter::IovIter;
 use crate::os::kernel::{cond_resched, loff};
 use crate::os::ops::from_raw;
@@ -802,6 +802,11 @@ impl<A: AddressSpaceOps> Readahead<'_, A> {
         unsafe { Mapping::from_raw(self.0.mapping) }
     }
 
+    /// The file it's read through, if any.
+    pub fn file(&self) -> Option<&File> {
+        NonNull::new(self.0.file).map(|f| unsafe { File::from_raw(f.as_ptr()) })
+    }
+
     /// The next folio asked for, locked - the page cache keeps it:
     /// readahead_folio().
     pub fn next(&mut self) -> Option<FolioGuard<'static, A>> {
@@ -898,7 +903,7 @@ crate::vfs_ops! {
     type Private: ?Sized + FolioPrivate;
 
     /// @folio's data read in; its lock, the VFS's, given up either way.
-    fn read_folio(_file: *mut c::file, folio: FolioGuard<'_, Self>) -> Result<(), Self::Error>;
+    fn read_folio(file: Option<&File>, folio: FolioGuard<'_, Self>) -> Result<(), Self::Error>;
     fn readahead(ra: Readahead<'_, Self>);
     fn writepages(mapping: Mapping<Self>, wbc: Wbc) -> i32;
     /// @folio marked dirty: whether it wasn't. It mustn't block: mm calls it
