@@ -1566,6 +1566,9 @@ static int __bch2_fs_start(struct bch_fs *c, struct printbuf *err)
 	 */
 	try(bch2_opts_hooks_pre_set(c));
 
+	if (c->opts.nocow && c->sb.encryption_type)
+		bch_warn(c, "nocow enabled on an encrypted filesystem: nocow file data is written unencrypted");
+
 	try(BCH_SB_INITIALIZED(c->disk_sb.sb)
 	    ? bch2_fs_recovery(c)
 	    : bch2_fs_initialize(c));

@@ -713,6 +713,18 @@ int bch2_opt_hook_pre_set(struct bch_fs *c, struct bch_dev *ca, u64 inum, enum b
 			return bch_err_throw(c, casefolding_in_use);
 		}
 		break;
+	case Opt_nocow:
+		/*
+		 * In-place overwrites would reuse ChaCha20 nonces, so nocow data
+		 * is written unencrypted: refuse new settings. Existing ones
+		 * (!change, at mount) are still honored - see __bch2_fs_start().
+		 */
+		if (v && change && c->sb.encryption_type) {
+			bch_err(c, "cannot enable nocow%s on an encrypted filesystem: nocow data would be written unencrypted",
+				inum ? " on an inode" : "");
+			return bch_err_throw(c, EINVAL_nocow_on_encrypted_fs);
+		}
+		break;
 	default:
 		break;
 	}

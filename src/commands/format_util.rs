@@ -150,6 +150,10 @@ pub fn format(
     dev_slice: &mut [DevOpts],
 ) -> Option<c::bch_sb_handle> {
 
+    if opts.encrypted && opt_get!(fs_opts, nocow) != 0 {
+        die("--encrypted and --nocow are incompatible: nocow data is written unencrypted");
+    }
+
     // Get device size if not specified (needed for block size threshold)
     for dev in dev_slice.iter_mut() {
         if dev.fs_size == 0 {
